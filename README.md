@@ -1,1 +1,71 @@
-# Tradingbot
+# Multi-Exchange Futures Trading Bot (Streamlit + CCXT)
+
+Nine exchanges only: **Gate.io, MEXC, Binance, OKX, Bybit, Bitget, BingX, KuCoin, CoinEx** (USDT-margined perpetuals).
+**Paper mode is the default.** Real orders happen only in LIVE mode after you type `ENABLE LIVE`.
+
+> **Risk notice.** Futures trading with leverage can lose more than you expect, quickly. Run paper mode first,
+> then testnet/demo, then tiny live sizes. Nothing here is financial advice and there is no warranty.
+
+## Honest status of the integrations
+| What | State |
+|---|---|
+| Paper engine, risk rules, duplicate guard, kill switch, SL/TP simulation, dashboard logic | Unit-tested (`pytest`) |
+| Nine CCXT adapters (balance, ticker, positions, funding, leverage/margin, orders, verification) | Written against CCXT's unified API; **not exercised against live exchanges by the author** |
+| Per-exchange order params (OKX `tdMode`, KuCoin/MEXC leverage params, ...) | Best effort - **verify each exchange on testnet/demo or with tiny size before trusting it** |
+
+An exchange shows **LIVE CONNECTED** only after an authenticated balance call succeeded. An order shows success
+only after the exchange itself reports it filled or resting. Anything else is `FAILED`, `PARTIAL`, or `UNVERIFIED`.
+
+Known limits: MEXC restricts futures order placement via API at times (orders will show FAILED). Testnet exists only
+where CCXT supports it (not MEXC or CoinEx). The bot assumes **one-way (net) position mode** on every exchange.
+API withdrawal permission cannot be read through the API: create keys with **trade-only** rights and IP-whitelist them.
+
+## Run locally
+```bash
+python -m venv .venv && source .venv/bin/activate     # Python 3.11+
+pip install -r requirements-dev.txt
+cp .env.example .env                                  # edit; never commit
+export $(grep -v '^#' .env | xargs)                   # or set variables your own way
+streamlit run app.py
+```
+
+## Tests
+```bash
+pytest -q
+```
+CI runs the same on every push (`.github/workflows/tests.yml`).
+
+## Upload to GitHub
+```bash
+git init && git add . && git commit -m "Futures bot"
+git branch -M main
+git remote add origin https://github.com/<you>/<repo>.git
+git push -u origin main
+```
+Check `git status` first: `.env` and `.streamlit/secrets.toml` are git-ignored and must never be pushed. Use a **private** repo.
+
+## Deploy on Streamlit Community Cloud
+1. Go to share.streamlit.io, sign in with GitHub, click **Create app**, pick the repo, branch `main`, main file `app.py`, Python 3.11+.
+2. **Advanced settings -> Secrets**: paste values in the format of `.streamlit/secrets.toml.example`.
+3. **Set `APP_PASSWORD`** - Streamlit apps are public URLs. LIVE mode refuses to enable without it. Also set the app to private/invite-only in sharing settings.
+4. Deploy. Start in Paper mode.
+
+**Persistence caveat:** Streamlit Cloud's disk is ephemeral. SQLite (orders, paper accounts, kill switch) can reset when the app
+restarts or redeploys. Live positions and balances are always read from the exchange, so real trading state is never lost;
+only the bot's local history is. For durable history, host the app on a VM/container with a mounted volume and set `DB_PATH`.
+Also note some exchanges geo-block cloud IPs (e.g. Binance from US hosts); such exchanges show ERROR instead of faking a connection.
+
+## API key setup
+Create keys on each exchange with **Read + Futures Trade** only (withdrawals OFF, IP whitelist if possible).
+Secret names: `<EXCHANGE>_API_KEY`, `<EXCHANGE>_API_SECRET`, plus `<EXCHANGE>_API_PASSPHRASE` for OKX, Bitget, KuCoin.
+Exchange prefixes: `GATEIO MEXC BINANCE OKX BYBIT BITGET BINGX KUCOIN COINEX`. Testnet keys: `<EXCHANGE>_TESTNET_API_KEY` etc.
+
+## Safety features
+Paper default - explicit LIVE (typed confirmation + app password) - max order size - leverage cap - max daily loss -
+balance/min-quantity validation - duplicate-order guard (10 s window) - reduce-only closes - persisted kill switch
+(blocks new positions, closes still allowed; "Kill switch + CLOSE ALL" button) - no automatic retry of order submissions -
+orders verified via the exchange (by order id, then client order id) - SL/TP placed only after a confirmed fill and reported separately.
+
+## Layout
+`app.py` UI - `config.py` - `exchange_manager.py` - `order_executor.py` - `position_manager.py` - `risk_manager.py` -
+`database.py` - `market_data.py` - `exchanges/` (9 adapters + `paper.py`) - `tests/` - `.github/workflows/`

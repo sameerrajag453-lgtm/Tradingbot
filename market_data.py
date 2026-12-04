@@ -1,0 +1,46 @@
+"""Public market data (no API keys needed). Used by paper mode for prices and for funding-rate display."""
+from __future__ import annotations
+
+import threading
+import time
+
+from config import EXCHANGES
+
+_FALLBACK_CHAIN = ["okx", "bybit", "gateio", "bitget", "kucoin", "binance"]  # some hosts geo-block specific exchanges
+
+
+class PublicMarketData:
+    def __init__(self, cache_s: float = 3.0):
+        self._clients: dict = {}
+        self._cache: dict = {}
+        self._lock = threading.Lock()
+        self.cache_s = cache_s
+
+    def _client(self, ex_id):
+        import ccxt
+
+        with self._lock:
+            if ex_id not in self._clients:
+                cls = getattr(ccxt, EXCHANGES[ex_id]["ccxt_id"])
+                self._clients[ex_id] = cls({"enableRateLimit": True, "timeout": 10000, "options": {"defaultType": "swap"}})
+            return self._clients[ex_id]
+
+    def price(self, exchange_id: str, symbol: str) -> float:
+        key = ("p", exchange_id, symbol)
+        hit = self._cache.get(key)
+        if hit and time.time() - hit[0] < self.cache_s:
+            return hit[1]
+        errs = []
+        for ex in [exchange_id] + [e for e in _FALLBACK_CHAIN if e != exchange_id]:
+            try:
+                t = self._client(ex).fetch_ticker(symbol)
+                px = float(t.get("last") or t["close"])
+                self._cache[key] = (time.time(), px)
+                return px
+            except Exception as e:  # try next source
+                errs.append(f"{ex}: {e}")
+        raise RuntimeError("No public price source reachable: " + " | ".join(errs[:3]))
+
+    def funding(self, exchange_id: str, symbol: str) -> dict:
+        f = self._client(exchange_id).fetch_funding_rate(symbol)
+        return {"rate": f.get("fundingRate"), "next": f.get("nextFundingTimestamp") or f.get("fundingTimestamp")}
