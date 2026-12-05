@@ -42,10 +42,10 @@ section[data-testid=stSidebar]{background:#fff;border-right:1px solid #e3e7ed}
 .paper{background:#dcfce7;color:#166534}.test{background:#fef9c3;color:#854d0e}.live{background:#fee2e2;color:#991b1b}
 .stButton>button{border-radius:12px;min-height:48px;font-weight:600}
 .st-key-bottomnav{position:fixed;left:0;right:0;bottom:0;z-index:999;background:#fff;border-top:1px solid #e3e7ed;padding:8px 10px 14px}
-.st-key-bottomnav [data-testid=stElementContainer],.st-key-bottomnav [data-testid=stButtonGroup]{width:100%}
-.st-key-bottomnav [data-testid=stButtonGroup],.st-key-bottomnav div[data-baseweb=button-group]{display:flex!important;flex-wrap:nowrap!important;width:100%}
-.st-key-bottomnav button{flex:1 1 0!important;min-width:0!important;padding:0 2px!important;white-space:nowrap!important;min-height:48px}
-.st-key-bottomnav button p{font-size:13px!important;white-space:nowrap}
+.st-key-bottomnav,.st-key-bottomnav>div,.st-key-bottomnav>div>div,.st-key-bottomnav [data-testid=stElementContainer],.st-key-bottomnav [data-testid=stButtonGroup],.st-key-bottomnav [data-testid=stButtonGroup]>div{width:100%!important;max-width:100%!important}
+.st-key-bottomnav [data-testid=stButtonGroup],.st-key-bottomnav [data-testid=stButtonGroup]>div,.st-key-bottomnav div[data-baseweb=button-group]{display:flex!important;flex-wrap:nowrap!important}
+.st-key-bottomnav button{flex:1 1 0!important;min-width:0!important;padding:0 1px!important;min-height:48px}
+.st-key-bottomnav button p,.st-key-bottomnav button div{font-size:12px!important;white-space:nowrap!important;overflow:visible!important;text-overflow:clip!important}
 </style>""", unsafe_allow_html=True)
 
 settings = Settings.load()
