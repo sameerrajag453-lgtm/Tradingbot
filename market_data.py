@@ -22,7 +22,7 @@ class PublicMarketData:
         with self._lock:
             if ex_id not in self._clients:
                 cls = getattr(ccxt, EXCHANGES[ex_id]["ccxt_id"])
-                self._clients[ex_id] = cls({"enableRateLimit": True, "timeout": 10000, "options": {"defaultType": "swap"}})
+                self._clients[ex_id] = cls({"enableRateLimit": True, "timeout": 5000, "options": {"defaultType": "swap"}})
             return self._clients[ex_id]
 
     def price(self, exchange_id: str, symbol: str) -> float:
