@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 
 
 class Scheduler:
-    LEAD = 10.0        # seconds before fire time to start preparing
+    LEAD = 20.0        # seconds before fire time to start preparing (first price fetch can be slow)
     MAX_LATE = 30.0    # if the app was down and we are this late, skip instead of trading on stale intent
 
     def __init__(self, db, get_executor):
