@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -21,10 +22,20 @@ class TelegramNotifier:
         self.last_error: str | None = None
 
     # ---- config (read on every call so Secrets/Variables changes apply) ----
+    @staticmethod
+    def _clean(v):
+        """Strip spaces/quotes that often sneak in when pasting into Variables."""
+        return v.strip().strip("\"'").strip() if v else v
+
     @property
-    def token(self): return get_secret("TELEGRAM_BOT_TOKEN")
+    def token(self):
+        t = self._clean(get_secret("TELEGRAM_BOT_TOKEN"))
+        if t and t.lower().startswith("bot") and ":" in t:  # people paste "bot<token>"
+            t = t[3:]
+        return t
+
     @property
-    def chat_id(self): return get_secret("TELEGRAM_CHAT_ID")
+    def chat_id(self): return self._clean(get_secret("TELEGRAM_CHAT_ID"))
 
     @property
     def enabled(self) -> bool:
@@ -45,6 +56,14 @@ class TelegramNotifier:
             with urllib.request.urlopen(req, timeout=10) as r:
                 ok = bool(json.loads(r.read()).get("ok"))
             return ok, "sent" if ok else "Telegram refused the message"
+        except urllib.error.HTTPError as e:
+            hints = {404: "Bot token is wrong or incomplete (format 123456789:ABC..., no quotes/spaces). Copy it again from @BotFather.",
+                     401: "Bot token was revoked or is invalid. Create a new one with @BotFather.",
+                     400: "Chat not found: open your bot in Telegram, press Start, send a message, then recheck TELEGRAM_CHAT_ID.",
+                     403: "The bot is blocked or not allowed in that chat. Press Start on the bot (or add it to the group)."}
+            msg = f"HTTP {e.code}: " + hints.get(e.code, "Telegram refused the request")
+            self.last_error = msg
+            return False, msg
         except Exception as e:
             msg = str(e).replace(self.token or "\0", "***")
             self.last_error = msg
