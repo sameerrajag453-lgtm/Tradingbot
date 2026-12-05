@@ -44,3 +44,24 @@ class PublicMarketData:
     def funding(self, exchange_id: str, symbol: str) -> dict:
         f = self._client(exchange_id).fetch_funding_rate(symbol)
         return {"rate": f.get("fundingRate"), "next": f.get("nextFundingTimestamp") or f.get("fundingTimestamp")}
+
+    def prices(self, exchange_id: str, symbols: list[str]) -> dict[str, float]:
+        """Latest prices for several symbols (one request when the exchange supports it)."""
+        out: dict[str, float] = {}
+        for ex in [exchange_id] + [e for e in _FALLBACK_CHAIN if e != exchange_id]:
+            try:
+                for s, t in self._client(ex).fetch_tickers(symbols).items():
+                    px = t.get("last") or t.get("close")
+                    if px:
+                        out[s] = float(px)
+                if all(s in out for s in symbols):
+                    return out
+            except Exception:
+                pass
+        for s in symbols:
+            if s not in out:
+                try:
+                    out[s] = self.price(exchange_id, s)
+                except Exception:
+                    pass
+        return out

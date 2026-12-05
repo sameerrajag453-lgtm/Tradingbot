@@ -14,6 +14,7 @@ import streamlit as st
 from config import DEFAULT_SYMBOLS, EXCHANGES, Settings, credentials, get_secret, has_credentials
 from database import Database
 from exchanges import ADAPTERS
+from market_data import PublicMarketData
 from order_executor import OrderRequest
 from position_manager import PositionManager
 from risk_manager import RiskManager
@@ -22,17 +23,25 @@ from scheduler import Scheduler
 
 st.set_page_config(page_title="Futures Bot", page_icon="📈", layout="wide")
 st.markdown("""<style>
-.block-container{padding-top:1.5rem;max-width:1280px}
+.block-container{padding:1rem 1rem 120px;max-width:760px}
 section[data-testid=stSidebar]{background:#fff;border-right:1px solid #e3e7ed}
-.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:6px 0 16px}
-.kc{background:#fff;border:1px solid #e3e7ed;border-radius:14px;padding:16px}
-.kc small{color:#5b6776;font-size:12px}.kc b{display:block;font-size:22px;margin-top:6px}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
-.chip{background:#fff;border:1px solid #e3e7ed;border-radius:999px;padding:6px 12px;font-size:12px}
+.hero{margin:10px 0 14px;padding:18px;border-radius:18px;background:#1d4ed8;color:#fff}
+.hero small{font-size:13px}.hero b{display:block;font-size:34px;margin:4px 0}
+.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:6px 0 14px}
+.kc{background:#fff;border:1px solid #e3e7ed;border-radius:14px;padding:14px}
+.kc small{color:#5b6776;font-size:12px}.kc b{display:block;font-size:20px;margin-top:4px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:6px}
+.chip{flex:none;background:#fff;border:1px solid #e3e7ed;border-radius:999px;padding:8px 12px;font-size:12px}
 .chip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.nx{border:1px solid #bfd3ff;background:#eef4ff;border-radius:14px;padding:14px;margin:4px 0 12px}
+.nx b{font-size:20px}.nx small{display:block;color:#3b4756;margin-top:4px}
+.pc{border:1px solid #e3e7ed;background:#fff;border-radius:14px;padding:14px;margin-bottom:10px;display:flex;justify-content:space-between;gap:8px}
+.pc small{display:block;color:#5b6776;margin-top:3px}.pc b{font-size:15px}
+.up{color:#15803d}.dn{color:#b91c1c}
 .badge{display:inline-block;padding:6px 14px;border-radius:999px;font-weight:600;font-size:13px}
 .paper{background:#dcfce7;color:#166534}.test{background:#fef9c3;color:#854d0e}.live{background:#fee2e2;color:#991b1b}
-.stButton>button{border-radius:10px;min-height:44px;font-weight:600}
+.stButton>button{border-radius:12px;min-height:48px;font-weight:600}
+.st-key-bottomnav{position:fixed;left:0;right:0;bottom:0;z-index:999;background:#fff;border-top:1px solid #e3e7ed;padding:8px 10px 14px}
 </style>""", unsafe_allow_html=True)
 
 settings = Settings.load()
@@ -44,6 +53,11 @@ def get_db(path: str) -> Database:
 
 
 db = get_db(settings.db_path)
+
+
+@st.cache_resource
+def get_md() -> PublicMarketData:
+    return PublicMarketData(cache_s=2.5)
 
 
 @st.cache_resource
@@ -68,9 +82,14 @@ if APP_PASSWORD and not st.session_state.get("authed"):
     st.stop()
 
 # ---------------- sidebar ----------------
-PAGES = ["Overview", "Trade", "Scheduled orders", "Positions", "Funding", "Orders", "Setup"]
 st.sidebar.title("📈 Futures Bot")
-page = st.sidebar.radio("Menu", PAGES, label_visibility="collapsed")
+with st.container(key="bottomnav"):
+    nav = st.segmented_control("Navigation", ["Home", "Markets", "Trade", "Positions", "More"], default="Home",
+                               label_visibility="collapsed", key="nav") or "Home"
+if nav == "More":
+    page = st.selectbox("More", ["Scheduled orders", "Orders", "Funding", "Setup"], label_visibility="collapsed")
+else:
+    page = {"Home": "Overview"}.get(nav, nav)
 st.sidebar.divider()
 choice = st.sidebar.radio("Mode", ["Paper (default)", "Testnet/Demo", "LIVE"])
 mode = {"Paper (default)": "paper", "Testnet/Demo": "testnet", "LIVE": "live"}[choice]
@@ -158,21 +177,35 @@ def totals():
 
 # ================= pages =================
 if page == "Overview":
-    st.title("Overview")
     mode_badge()
     snap, tot, free, upnl = totals()
-    kpis([("Total balance (USDT)", f"{tot:,.2f}"), ("Available USDT", f"{free:,.2f}"),
-          ("Unrealized PnL", f"{upnl:+,.2f}"), ("Realized today", f"{db.realized_today(mode):+,.2f}")])
+    st.markdown(f'<div class="hero"><small>Total balance (USDT)</small><b>{tot:,.2f}</b>'
+                f'<small>Available {free:,.2f} · Unrealized {upnl:+,.2f} · Realized today {db.realized_today(mode):+,.2f}</small></div>',
+                unsafe_allow_html=True)
     chips()
+    st.subheader("Next timed order")
+    nxt = db.query("SELECT * FROM scheduled_orders WHERE status='PENDING' ORDER BY fire_at LIMIT 1")
+    if nxt:
+        fa = datetime.fromtimestamp(nxt[0]["fire_at"], ZoneInfo("Asia/Karachi"))
+        st.markdown(f'<div class="nx"><b>{fa:%H:%M:%S}</b><small>{fa:%Y-%m-%d} PKT · {nxt[0]["summary"]} · {nxt[0]["mode"]}</small></div>',
+                    unsafe_allow_html=True)
+    else:
+        st.caption("Nothing scheduled.")
+    st.subheader("Open positions")
     pos = pm.all_positions()
     if pos:
-        st.dataframe(pos_df(pos), use_container_width=True, hide_index=True)
+        for p in pos:
+            c1 = "up" if p["side"] == "long" else "dn"
+            c2 = "up" if p["upnl"] >= 0 else "dn"
+            st.markdown(f'<div class="pc"><div><b>{p["symbol"]} <span class="{c1}">{p["side"].title()} {p["leverage"]}x</span></b>'
+                        f'<small>{name(p["exchange"])} · entry {p["entry"]:,.6g} · mark {p["mark"]:,.6g}</small></div>'
+                        f'<b class="{c2}">{p["upnl"]:+,.2f}</b></div>', unsafe_allow_html=True)
     else:
         st.info("No open positions.")
-    bal = pd.DataFrame([{"Exchange": name(e), "Total": d["balance"]["total"] if d["balance"] else None,
-                         "Available": d["balance"]["free"] if d["balance"] else None, "Note": d["error"] or ""}
-                        for e, d in snap.items()])
-    st.dataframe(bal, use_container_width=True, hide_index=True)
+    with st.expander("Exchange balances"):
+        st.dataframe(pd.DataFrame([{"Exchange": name(e), "Total": d["balance"]["total"] if d["balance"] else None,
+                                    "Available": d["balance"]["free"] if d["balance"] else None, "Note": d["error"] or ""}
+                                   for e, d in snap.items()]), use_container_width=True, hide_index=True)
     if st.button("Refresh"):
         mgr.snapshot(force=True)
         st.rerun()
@@ -286,6 +319,47 @@ elif page == "Scheduled orders":
             with st.expander("Result"):
                 st.dataframe(pd.DataFrame(res), use_container_width=True, hide_index=True)
 
+elif page == "Markets":
+    st.title("Live prices")
+    st.caption("Prices are polled every 3 seconds (not tick-by-tick). The Long/Short buttons here open PAPER trades only - never real orders.")
+    m1, m2, m3 = st.columns(3)
+    src = m1.selectbox("Price source", ids, index=ids.index("okx"), format_func=name)
+    amt = m2.number_input("USDT margin", min_value=1.0, value=10.0)
+    lev = m3.slider("Leverage", 1, int(risk.lim("max_leverage")), 3)
+    syms = st.multiselect("Pairs", DEFAULT_SYMBOLS, default=DEFAULT_SYMBOLS[:5])
+    paper_exec = rt.executor("paper")
+    md = get_md()
+
+    def prices_view():
+        px = md.prices(src, syms) if syms else {}
+        base = st.session_state.setdefault("px_base", {})
+        for sym in syms:
+            p = px.get(sym)
+            if p is None:
+                st.warning(f"{sym}: price unavailable right now")
+                continue
+            b0 = base.setdefault(sym, p)
+            chg = (p / b0 - 1) * 100
+            st.markdown(f'<div class="pc"><div><b>{sym}</b><small>since you opened this page</small></div>'
+                        f'<div style="text-align:right"><b>{p:,.6g}</b><small class="{"up" if chg >= 0 else "dn"}">{chg:+.2f}%</small></div></div>',
+                        unsafe_allow_html=True)
+            c1, c2 = st.columns(2)
+            act = "OPEN_LONG" if c1.button("Paper LONG", key=f"ml_{sym}", use_container_width=True) else \
+                  "OPEN_SHORT" if c2.button("Paper SHORT", key=f"ms_{sym}", use_container_width=True) else None
+            if act:
+                for r in paper_exec.execute(OrderRequest(act, sym, amounts={src: amt}, leverage=lev)):
+                    if r.ok:
+                        st.success(f"Paper {act.replace('_', ' ')} on {name(src)} verified - {r.message}")
+                    else:
+                        st.error(f"{r.status}: {r.message}")
+        st.caption(f"Updated {datetime.now(ZoneInfo('Asia/Karachi')):%H:%M:%S} PKT")
+
+    if hasattr(st, "fragment"):
+        st.fragment(run_every=3)(prices_view)()
+    else:
+        st.button("Refresh prices")
+        prices_view()
+
 elif page == "Positions":
     st.title("Positions")
     mode_badge()
@@ -342,7 +416,7 @@ elif page == "Orders":
 
 else:  # Setup
     st.title("Setup")
-    t_paper, t_live, t_risk = st.tabs(["🟢 Paper trading", "🔴 Live trading", "🛡 Risk limits"])
+    t_paper, t_live, t_risk, t_tg = st.tabs(["🟢 Paper", "🔴 Live", "🛡 Risk", "✈️ Telegram"])
     with t_paper:
         st.write("Paper mode uses **real public prices** and a **simulated account** per exchange (fees "
                  f"{settings.paper_fee_rate * 100:.2f}%). No API keys needed. It is the default mode.")
@@ -385,3 +459,22 @@ else:  # Setup
         if st.button("Save limits"):
             db.kv_set("limit_max_order_usdt", str(a)); db.kv_set("limit_max_daily_loss_usdt", str(b2)); db.kv_set("limit_max_leverage", str(c3))
             st.success("Saved.")
+    with t_tg:
+        tn = rt.notifier
+        st.write("Alerts: " + ("✅ configured" if tn.enabled else "❌ not configured") +
+                 f" (token {'✅' if tn.token else '❌'}, chat id {'✅' if tn.chat_id else '❌'})")
+        st.write("1) In Telegram open **@BotFather** > /newbot > copy the token. 2) Send any message to your new bot. "
+                 "3) Open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `chat` > `id`. "
+                 "4) Add Variables/Secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, redeploy.")
+        a1 = st.checkbox("Alert on PAPER trades", value=db.kv_get("tg_paper", "1") == "1")
+        a2 = st.checkbox("Alert on LIVE / testnet trades (also order problems)", value=db.kv_get("tg_live", "1") == "1")
+        if st.button("Save alert settings"):
+            db.kv_set("tg_paper", "1" if a1 else "0"); db.kv_set("tg_live", "1" if a2 else "0")
+            st.success("Saved.")
+        if st.button("Send test message"):
+            okt, msg = tn.send("✅ Futures Bot test alert", blocking=True)
+            if okt:
+                st.success("Sent - check Telegram.")
+            else:
+                st.error(msg)
+        st.caption("Alerts fire when an order is confirmed by the exchange (open or close), including timed orders. Never share the token.")

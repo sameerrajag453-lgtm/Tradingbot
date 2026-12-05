@@ -48,8 +48,9 @@ class ExecResult:
 
 
 class OrderExecutor:
-    def __init__(self, manager: ExchangeManager, risk: RiskManager, db: Database, settings: Settings):
+    def __init__(self, manager: ExchangeManager, risk: RiskManager, db: Database, settings: Settings, notifier=None):
         self.mgr, self.risk, self.db, self.s = manager, risk, db, settings
+        self.notifier = notifier
 
     # ---------------- public API ----------------
     def execute(self, req: OrderRequest, fire_at: float | None = None) -> list[ExecResult]:
@@ -65,7 +66,17 @@ class OrderExecutor:
         # Threads are submitted back-to-back but are NOT synchronous; see ExecResult.submitted_at
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
             futs = [pool.submit(fn, *args) for fn, *args in jobs]
-            return [f.result() for f in futs]
+            results = [f.result() for f in futs]
+        for r in results:
+            self._notify(r, req.symbol, req.leverage)
+        return results
+
+    def _notify(self, res, symbol, leverage=None):
+        if self.notifier:
+            try:
+                self.notifier.notify_result(self.mgr.mode, res, symbol, leverage)
+            except Exception:  # alerts must never break trading
+                pass
 
     @staticmethod
     def _wait_until(t: float | None):
@@ -75,7 +86,9 @@ class OrderExecutor:
             time.sleep(d / 2 if d > 0.01 else 0.001)
 
     def close_position(self, exchange: str, symbol: str, side: str) -> ExecResult:
-        return self._close_wrapper(exchange, symbol, side)
+        res = self._close_wrapper(exchange, symbol, side)
+        self._notify(res, symbol)
+        return res
 
     # ---------------- internals ----------------
     def _fail(self, ex, action, status, msg, row_id=None, **extra) -> ExecResult:

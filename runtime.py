@@ -8,6 +8,7 @@ from database import Database
 from exchange_manager import ExchangeManager
 from order_executor import OrderExecutor
 from risk_manager import RiskManager
+from telegram_notifier import TelegramNotifier
 
 
 class Runtime:
@@ -15,6 +16,7 @@ class Runtime:
         self.settings, self.db = settings, db
         self._mgrs: dict[str, ExchangeManager] = {}
         self._lock = threading.Lock()
+        self.notifier = TelegramNotifier(db)
 
     def manager(self, mode: str) -> ExchangeManager:
         with self._lock:
@@ -25,4 +27,4 @@ class Runtime:
             return self._mgrs[mode]
 
     def executor(self, mode: str) -> OrderExecutor:
-        return OrderExecutor(self.manager(mode), RiskManager(self.settings, self.db, mode), self.db, self.settings)
+        return OrderExecutor(self.manager(mode), RiskManager(self.settings, self.db, mode), self.db, self.settings, self.notifier)

@@ -80,3 +80,10 @@ Scheduled LIVE orders can only be created after LIVE was enabled; kill switch an
 
 ## Setup page
 Paper (starting balance, reset), Live (key checklist per exchange, test connection, steps) and Risk limits (saved in DB).
+
+## Live prices + paper trades (Markets tab)
+Prices come from public exchange data, polled every 3 s. The Paper LONG/SHORT buttons always use the paper account, even if LIVE is selected.
+
+## Telegram alerts
+Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (Setup > Telegram explains how). You get a message when an order is confirmed by the exchange
+(open or close; paper, testnet, live, timed or manual) and, in live/testnet, when an order FAILS or cannot be verified.
