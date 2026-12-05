@@ -1,0 +1,28 @@
+"""Process-wide managers/executors (shared by the UI and the scheduler thread)."""
+from __future__ import annotations
+
+import threading
+
+from config import Settings
+from database import Database
+from exchange_manager import ExchangeManager
+from order_executor import OrderExecutor
+from risk_manager import RiskManager
+
+
+class Runtime:
+    def __init__(self, settings: Settings, db: Database):
+        self.settings, self.db = settings, db
+        self._mgrs: dict[str, ExchangeManager] = {}
+        self._lock = threading.Lock()
+
+    def manager(self, mode: str) -> ExchangeManager:
+        with self._lock:
+            if mode not in self._mgrs:
+                m = ExchangeManager(self.settings, self.db, mode)
+                m.connect_all()
+                self._mgrs[mode] = m
+            return self._mgrs[mode]
+
+    def executor(self, mode: str) -> OrderExecutor:
+        return OrderExecutor(self.manager(mode), RiskManager(self.settings, self.db, mode), self.db, self.settings)
