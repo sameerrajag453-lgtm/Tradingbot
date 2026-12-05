@@ -69,3 +69,14 @@ orders verified via the exchange (by order id, then client order id) - SL/TP pla
 ## Layout
 `app.py` UI - `config.py` - `exchange_manager.py` - `order_executor.py` - `position_manager.py` - `risk_manager.py` -
 `database.py` - `market_data.py` - `exchanges/` (9 adapters + `paper.py`) - `tests/` - `.github/workflows/`
+
+## Timed orders (e.g. 11:30:14)
+Trade page > **Execution time > At a set time**: pick date, timezone and `HH:MM:SS`, then press *Schedule OPEN/CLOSE ...*.
+Works with market and limit orders. Jobs are stored in SQLite and run by a background thread inside the app, so the app must be
+**running** at that time (Railway/VPS yes; Colab or sleeping hosts no). Price/balance/risk checks happen ~10 s early, the order is
+sent at the target second, and the Scheduled orders page shows how many ms after target it was sent. Millisecond accuracy is not
+guaranteed. A job missed because the app was down is marked MISSED, never executed late. Timed CLOSE ALL is not offered (use Close Long/Short).
+Scheduled LIVE orders can only be created after LIVE was enabled; kill switch and limits are checked again at fire time.
+
+## Setup page
+Paper (starting balance, reset), Live (key checklist per exchange, test connection, steps) and Risk limits (saved in DB).

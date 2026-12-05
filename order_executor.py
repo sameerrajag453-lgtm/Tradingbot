@@ -52,12 +52,12 @@ class OrderExecutor:
         self.mgr, self.risk, self.db, self.s = manager, risk, db, settings
 
     # ---------------- public API ----------------
-    def execute(self, req: OrderRequest) -> list[ExecResult]:
+    def execute(self, req: OrderRequest, fire_at: float | None = None) -> list[ExecResult]:
         if req.action in OPEN_ACTIONS:
-            jobs = [(self._open_one, ex, req, usdt) for ex, usdt in req.amounts.items()]
+            jobs = [(self._open_one, ex, req, usdt, fire_at) for ex, usdt in req.amounts.items()]
         elif req.action in ("CLOSE_LONG", "CLOSE_SHORT"):
             side = "long" if req.action == "CLOSE_LONG" else "short"
-            jobs = [(self._close_wrapper, ex, req.symbol, side) for ex in req.exchanges]
+            jobs = [(self._close_wrapper, ex, req.symbol, side, fire_at) for ex in req.exchanges]
         else:
             raise ValueError(f"Unknown action {req.action}")
         if not jobs:
@@ -66,6 +66,13 @@ class OrderExecutor:
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
             futs = [pool.submit(fn, *args) for fn, *args in jobs]
             return [f.result() for f in futs]
+
+    @staticmethod
+    def _wait_until(t: float | None):
+        if not t:
+            return
+        while (d := t - time.time()) > 0:
+            time.sleep(d / 2 if d > 0.01 else 0.001)
 
     def close_position(self, exchange: str, symbol: str, side: str) -> ExecResult:
         return self._close_wrapper(exchange, symbol, side)
@@ -120,7 +127,7 @@ class OrderExecutor:
             msg = note + ". " + msg
         return (order, o, status, msg), None
 
-    def _open_one(self, ex: str, req: OrderRequest, usdt: float) -> ExecResult:
+    def _open_one(self, ex: str, req: OrderRequest, usdt: float, fire_at: float | None = None) -> ExecResult:
         action = req.action
         side = "buy" if action == "OPEN_LONG" else "sell"
         try:
@@ -145,9 +152,10 @@ class OrderExecutor:
         row = self.db.record_order(mode=self.mgr.mode, exchange=ex, symbol=req.symbol, action=action, side=side,
                                    order_type=req.order_type, amount=amount, price=req.price, usdt=usdt,
                                    leverage=req.leverage, client_id=client_id, status="SUBMITTING")
-        submitted = time.time()
         try:
             ad.set_leverage_margin(req.symbol, req.leverage, req.margin_mode)
+            self._wait_until(fire_at)  # everything is prepared; submit exactly at the target second
+            submitted = time.time()
             out, err = self._submit(ad, ex, action, req.symbol, side, amount, req.order_type, req.price, False,
                                     req.leverage, req.margin_mode, row, client_id)
         except AdapterError as e:
@@ -179,7 +187,7 @@ class OrderExecutor:
                 notes.append(f"{kind.upper()} FAILED ({e})")
         return " | " + ", ".join(notes)
 
-    def _close_wrapper(self, ex: str, symbol: str, side: str) -> ExecResult:
+    def _close_wrapper(self, ex: str, symbol: str, side: str, fire_at: float | None = None) -> ExecResult:
         action = "CLOSE_LONG" if side == "long" else "CLOSE_SHORT"
         try:
             ad = self.mgr.get_ready_adapter(ex)
@@ -194,6 +202,7 @@ class OrderExecutor:
         client_id = "bot" + uuid.uuid4().hex[:20]
         row = self.db.record_order(mode=self.mgr.mode, exchange=ex, symbol=symbol, action=action, side=order_side,
                                    order_type="market", amount=pos["contracts"], client_id=client_id, status="SUBMITTING")
+        self._wait_until(fire_at)
         submitted = time.time()
         out, err = self._submit(ad, ex, action, symbol, order_side, pos["contracts"], "market", None, True,
                                 int(pos.get("leverage") or 1), pos.get("margin_mode") or "isolated", row, client_id)

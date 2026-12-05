@@ -49,6 +49,9 @@ class Database:
                 filled REAL DEFAULT 0, avg_price REAL, realized_pnl REAL DEFAULT 0, message TEXT)""",
             "CREATE TABLE IF NOT EXISTS dedupe(key TEXT PRIMARY KEY, ts REAL)",
             "CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT)",
+            """CREATE TABLE IF NOT EXISTS scheduled_orders(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, fire_at REAL, mode TEXT, request TEXT,
+                summary TEXT, status TEXT, result TEXT)""",
             """CREATE TABLE IF NOT EXISTS paper_account(exchange TEXT PRIMARY KEY, cash REAL)""",
             """CREATE TABLE IF NOT EXISTS paper_positions(exchange TEXT, symbol TEXT, contracts REAL, entry REAL,
                 leverage REAL, margin_mode TEXT, PRIMARY KEY(exchange, symbol))""",
@@ -100,3 +103,40 @@ class Database:
         start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         r = self.query("SELECT COALESCE(SUM(realized_pnl),0) s FROM orders WHERE ts>=? AND mode=? AND verified=1", (start, mode))
         return float(r[0]["s"])
+
+    # ---- scheduled orders ----
+    def add_schedule(self, mode: str, fire_at: float, request_json: str, summary: str) -> int:
+        return self.execute("INSERT INTO scheduled_orders(created,fire_at,mode,request,summary,status) VALUES(?,?,?,?,?,'PENDING')",
+                            (time.time(), fire_at, mode, request_json, summary))
+
+    def due_schedules(self, horizon: float) -> list[dict]:
+        return self.query("SELECT * FROM scheduled_orders WHERE status='PENDING' AND fire_at<=? ORDER BY fire_at", (horizon,))
+
+    def _rowcount(self, sql: str, params: tuple) -> int:
+        with self._lock:
+            c = self._conn()
+            try:
+                n = c.execute(sql, params).rowcount
+                c.commit()
+                return n
+            finally:
+                c.close()
+
+    def claim_schedule(self, sid: int) -> bool:  # atomic: only one worker can claim a job
+        return self._rowcount("UPDATE scheduled_orders SET status='RUNNING' WHERE id=? AND status='PENDING'", (sid,)) == 1
+
+    def cancel_schedule(self, sid: int) -> bool:
+        return self._rowcount("UPDATE scheduled_orders SET status='CANCELED' WHERE id=? AND status='PENDING'", (sid,)) == 1
+
+    def finish_schedule(self, sid: int, status: str, result: str):
+        self.execute("UPDATE scheduled_orders SET status=?, result=? WHERE id=?", (status, result, sid))
+
+    def list_schedules(self, limit: int = 100) -> list[dict]:
+        return self.query("SELECT * FROM scheduled_orders ORDER BY fire_at DESC LIMIT ?", (limit,))
+
+    def reset_paper(self, start_balance: float, exchanges: list[str]):
+        for ex in exchanges:
+            self.execute("DELETE FROM paper_positions WHERE exchange=?", (ex,))
+            self.execute("DELETE FROM paper_orders WHERE exchange=?", (ex,))
+            self.execute("INSERT INTO paper_account(exchange,cash) VALUES(?,?) ON CONFLICT(exchange) DO UPDATE SET cash=excluded.cash",
+                         (ex, start_balance))
