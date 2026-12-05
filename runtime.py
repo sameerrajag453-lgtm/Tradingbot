@@ -23,8 +23,24 @@ class Runtime:
             if mode not in self._mgrs:
                 m = ExchangeManager(self.settings, self.db, mode)
                 m.connect_all()
+                if mode == "paper":
+                    self._warm_up(m)
                 self._mgrs[mode] = m
             return self._mgrs[mode]
 
     def executor(self, mode: str) -> OrderExecutor:
         return OrderExecutor(self.manager(mode), RiskManager(self.settings, self.db, mode), self.db, self.settings, self.notifier)
+
+    @staticmethod
+    def _warm_up(m: ExchangeManager):
+        """Load public markets in the background so the first paper/timed order is not slow."""
+        from config import EXCHANGES
+
+        def go(ex):
+            try:
+                m._price_fn(ex, "BTC/USDT:USDT")
+            except Exception:
+                pass
+
+        for ex in EXCHANGES:
+            threading.Thread(target=go, args=(ex,), daemon=True).start()
