@@ -310,7 +310,8 @@ elif page == "Scheduled orders":
         extra = ""
         try:
             res = json.loads(j["result"] or "[]")
-            lat = [(r["submitted_at"] - j["fire_at"]) * 1000 for r in res if r.get("submitted_at")]
+            lat = [(r["submitted_at"] - j["fire_at"]) * 1000 for r in res
+                   if r.get("submitted_at") and r.get("status") in ("VERIFIED_FILLED", "VERIFIED_OPEN", "PARTIAL")]
             extra = f" - sent {min(lat):.0f} to {max(lat):.0f} ms after target" if lat else ""
         except Exception:
             res = []
@@ -319,6 +320,9 @@ elif page == "Scheduled orders":
         if j["status"] == "PENDING" and c[1].button("Cancel", key=f"cx{j['id']}"):
             db.cancel_schedule(j["id"])
             st.rerun()
+        for r in res:  # always show the reason in plain text (not hidden in a wide table)
+            if r.get("message"):
+                st.caption(f"{EXCHANGES.get(r.get('exchange'), {}).get('name', r.get('exchange', ''))}: {r.get('status', '')} - {r['message']}")
         if res:
             with st.expander("Result"):
                 st.dataframe(pd.DataFrame(res), use_container_width=True, hide_index=True)
