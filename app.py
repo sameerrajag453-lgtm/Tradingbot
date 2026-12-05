@@ -165,7 +165,10 @@ if page == "Overview":
           ("Unrealized PnL", f"{upnl:+,.2f}"), ("Realized today", f"{db.realized_today(mode):+,.2f}")])
     chips()
     pos = pm.all_positions()
-    st.dataframe(pos_df(pos), use_container_width=True, hide_index=True) if pos else st.info("No open positions.")
+    if pos:
+        st.dataframe(pos_df(pos), use_container_width=True, hide_index=True)
+    else:
+        st.info("No open positions.")
     bal = pd.DataFrame([{"Exchange": name(e), "Total": d["balance"]["total"] if d["balance"] else None,
                          "Available": d["balance"]["free"] if d["balance"] else None, "Note": d["error"] or ""}
                         for e, d in snap.items()])
@@ -367,7 +370,10 @@ else:  # Setup
         if ex_t in EXCHANGES and st.button("Test connection (authenticated balance call)"):
             try:
                 okc, msg = ADAPTERS[ex_t](ex_t, **credentials(ex_t)).test_connection()
-                (st.success if okc else st.error)(msg)
+                if okc:
+                    st.success(msg)
+                else:
+                    st.error(msg)
             except Exception as e:
                 st.error(str(e))
         st.warning("The bot cannot read an API key's withdrawal permission. Check it on the exchange.")
