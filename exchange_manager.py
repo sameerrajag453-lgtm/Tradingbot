@@ -85,13 +85,18 @@ class ExchangeManager:
 
         def one(ex):
             if not self.is_ready(ex):
-                return ex, {"balance": None, "positions": [], "error": self.status.get(ex, {}).get("message")}
+                return ex, {"balance": None, "positions": [], "orders": [], "orders_error": None, "error": self.status.get(ex, {}).get("message")}
             try:
                 ad = self.adapters[ex]
-                return ex, {"balance": ad.fetch_balance(), "positions": ad.fetch_positions(), "error": None}
+                bal, pos = ad.fetch_balance(), ad.fetch_positions()
+                try:
+                    ords, oerr = ad.fetch_open_orders(), None
+                except Exception as e:  # pending-order listing failing must not mark the exchange as down
+                    ords, oerr = [], str(e)
+                return ex, {"balance": bal, "positions": pos, "orders": ords, "orders_error": oerr, "error": None}
             except Exception as e:
                 self._set(ex, "ERROR", f"Disconnected/failed: {e}")  # visible, and Reconnect button recovers it
-                return ex, {"balance": None, "positions": [], "error": str(e)}
+                return ex, {"balance": None, "positions": [], "orders": [], "orders_error": None, "error": str(e)}
 
         with ThreadPoolExecutor(max_workers=len(EXCHANGES)) as pool:
             snap = dict(pool.map(one, EXCHANGES))

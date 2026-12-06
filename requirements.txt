@@ -2,3 +2,4 @@ streamlit>=1.40
 ccxt>=4.3
 pandas>=2.0
 tzdata
+plotly>=5.20

@@ -65,3 +65,27 @@ class PublicMarketData:
                 except Exception:
                     pass
         return out
+
+    def ohlcv(self, exchange_id: str, symbol: str, timeframe: str = "15m", limit: int = 80):
+        key = ("o", exchange_id, symbol, timeframe)
+        hit = self._cache.get(key)
+        if hit and time.time() - hit[0] < 4:
+            return hit[1]
+        for ex in [exchange_id] + [e for e in _FALLBACK_CHAIN if e != exchange_id]:
+            try:
+                rows = self._client(ex).fetch_ohlcv(symbol, timeframe, limit=limit)
+                if rows:
+                    self._cache[key] = (time.time(), (rows, ex))
+                    return rows, ex
+            except Exception:
+                continue
+        return [], None
+
+    def orderbook(self, exchange_id: str, symbol: str, depth: int = 6):
+        for ex in [exchange_id] + [e for e in _FALLBACK_CHAIN if e != exchange_id]:
+            try:
+                ob = self._client(ex).fetch_order_book(symbol, depth)
+                return {"asks": ob["asks"][:depth], "bids": ob["bids"][:depth], "source": ex}
+            except Exception:
+                continue
+        return None

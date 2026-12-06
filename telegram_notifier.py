@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from config import EXCHANGES, get_secret
 
 log = logging.getLogger(__name__)
-SUCCESS = ("VERIFIED_FILLED", "VERIFIED_OPEN", "PARTIAL")
+SUCCESS = ("VERIFIED_FILLED", "VERIFIED_OPEN", "VERIFIED_CANCELED", "PARTIAL")
 PROBLEM = ("FAILED", "UNVERIFIED")
 
 
@@ -92,7 +92,7 @@ class TelegramNotifier:
         if not self.enabled or not self.wants(mode):
             return
         if res.status in SUCCESS:
-            head = {"OPEN_LONG": "🟢 OPEN LONG", "OPEN_SHORT": "🔴 OPEN SHORT",
+            head = "🚫 ORDER CANCELED" if res.status == "VERIFIED_CANCELED" else {"OPEN_LONG": "🟢 OPEN LONG", "OPEN_SHORT": "🔴 OPEN SHORT",
                     "CLOSE_LONG": "⚪ CLOSE LONG", "CLOSE_SHORT": "⚪ CLOSE SHORT"}.get(res.action, res.action)
         elif res.status in PROBLEM and mode != "paper":
             head = f"⚠️ ORDER PROBLEM ({res.action.replace('_', ' ')})"

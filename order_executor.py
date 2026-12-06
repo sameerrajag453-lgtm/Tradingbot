@@ -14,7 +14,7 @@ from exchanges.base import AdapterError, OrderRejected, OrderUnknown
 from risk_manager import RiskError, RiskManager
 
 OPEN_ACTIONS = ("OPEN_LONG", "OPEN_SHORT")
-SUCCESS = ("VERIFIED_FILLED", "VERIFIED_OPEN")
+SUCCESS = ("VERIFIED_FILLED", "VERIFIED_OPEN", "VERIFIED_CANCELED")
 
 
 @dataclass
@@ -58,7 +58,7 @@ class OrderExecutor:
             jobs = [(self._open_one, ex, req, usdt, fire_at) for ex, usdt in req.amounts.items()]
         elif req.action in ("CLOSE_LONG", "CLOSE_SHORT"):
             side = "long" if req.action == "CLOSE_LONG" else "short"
-            jobs = [(self._close_wrapper, ex, req.symbol, side, fire_at) for ex in req.exchanges]
+            jobs = [(self._close_wrapper, ex, req.symbol, side, fire_at, req.order_type, req.price) for ex in req.exchanges]
         else:
             raise ValueError(f"Unknown action {req.action}")
         if not jobs:
@@ -78,6 +78,52 @@ class OrderExecutor:
             except Exception:  # alerts must never break trading
                 pass
 
+    def cancel_order(self, exchange: str, symbol: str, order_id: str, fire_at: float | None = None) -> ExecResult:
+        """Cancel a pending order and confirm with the exchange that it is really gone."""
+        action = "CANCEL_ORDER"
+        try:
+            ad = self.mgr.get_ready_adapter(exchange)
+        except AdapterError as e:
+            return self._fail(exchange, action, "FAILED", str(e))
+        if not self._dedupe(self.mgr.mode, exchange, action, symbol, order_id):
+            return self._fail(exchange, action, "DUPLICATE", "Identical cancel seen within window - blocked")
+        row = self.db.record_order(mode=self.mgr.mode, exchange=exchange, symbol=symbol, action=action,
+                                   exchange_order_id=order_id, status="SUBMITTING")
+        self._wait_until(fire_at)
+        submitted = time.time()
+        err = None
+        try:
+            ad.cancel_order(order_id, symbol)
+        except AdapterError as e:
+            err = str(e)
+        status, msg = "UNVERIFIED", "Cancel sent but could not be confirmed - check the exchange"
+        for _ in range(4):
+            o = ad.fetch_order_verified(order_id, symbol, None)
+            if o and o.get("status") in ("canceled", "cancelled", "expired"):
+                status, msg = "VERIFIED_CANCELED", "Order cancelled (confirmed by exchange)"
+                break
+            if o and o.get("status") == "closed":
+                status, msg = "ALREADY_FILLED", "Order was already filled - nothing to cancel"
+                break
+            if o is None:
+                try:
+                    if order_id not in [x["id"] for x in ad.fetch_open_orders([symbol])]:
+                        status, msg = "VERIFIED_CANCELED", "Order is no longer open on the exchange"
+                        break
+                except AdapterError:
+                    pass
+            time.sleep(0.5)
+        else:
+            if err and status == "UNVERIFIED":
+                status, msg = "FAILED", err
+            elif o and o.get("status") == "open":
+                status, msg = "FAILED", "Order is still open after cancel request" + (f" ({err})" if err else "")
+        self.db.update_order(row, status=status, verified=int(status == "VERIFIED_CANCELED"), message=msg)
+        res = ExecResult(exchange, action, status, msg, order_id, 0.0, None, submitted)
+        self._notify(res, symbol)
+        self.mgr._cache.clear()
+        return res
+
     @staticmethod
     def _wait_until(t: float | None):
         if not t:
@@ -85,8 +131,9 @@ class OrderExecutor:
         while (d := t - time.time()) > 0:
             time.sleep(d / 2 if d > 0.01 else 0.001)
 
-    def close_position(self, exchange: str, symbol: str, side: str) -> ExecResult:
-        res = self._close_wrapper(exchange, symbol, side)
+    def close_position(self, exchange: str, symbol: str, side: str, order_type: str = "market",
+                       price: float | None = None, fire_at: float | None = None) -> ExecResult:
+        res = self._close_wrapper(exchange, symbol, side, fire_at, order_type, price)
         self._notify(res, symbol)
         return res
 
@@ -200,8 +247,11 @@ class OrderExecutor:
                 notes.append(f"{kind.upper()} FAILED ({e})")
         return " | " + ", ".join(notes)
 
-    def _close_wrapper(self, ex: str, symbol: str, side: str, fire_at: float | None = None) -> ExecResult:
+    def _close_wrapper(self, ex: str, symbol: str, side: str, fire_at: float | None = None,
+                       order_type: str = "market", price: float | None = None) -> ExecResult:
         action = "CLOSE_LONG" if side == "long" else "CLOSE_SHORT"
+        if order_type == "limit" and not (price and price > 0):
+            return self._fail(ex, action, "REJECTED_PRE_TRADE", "Limit close needs a positive price")
         try:
             ad = self.mgr.get_ready_adapter(ex)
             pos = next((p for p in ad.fetch_positions() if p["symbol"] == symbol and p["side"] == side), None)
@@ -209,15 +259,15 @@ class OrderExecutor:
             return self._fail(ex, action, "FAILED", str(e))
         if not pos:
             return self._fail(ex, action, "SKIPPED", f"No open {side} position on {symbol}")
-        if not self._dedupe(self.mgr.mode, ex, action, symbol, pos["contracts"]):
+        if not self._dedupe(self.mgr.mode, ex, action, symbol, pos["contracts"], order_type, price):
             return self._fail(ex, action, "DUPLICATE", "Identical close seen within window - blocked")
         order_side = "sell" if side == "long" else "buy"
         client_id = "bot" + uuid.uuid4().hex[:20]
         row = self.db.record_order(mode=self.mgr.mode, exchange=ex, symbol=symbol, action=action, side=order_side,
-                                   order_type="market", amount=pos["contracts"], client_id=client_id, status="SUBMITTING")
+                                   order_type=order_type, price=price, amount=pos["contracts"], client_id=client_id, status="SUBMITTING")
         self._wait_until(fire_at)
         submitted = time.time()
-        out, err = self._submit(ad, ex, action, symbol, order_side, pos["contracts"], "market", None, True,
+        out, err = self._submit(ad, ex, action, symbol, order_side, pos["contracts"], order_type, price, True,
                                 int(pos.get("leverage") or 1), pos.get("margin_mode") or "isolated", row, client_id)
         if err:
             return err

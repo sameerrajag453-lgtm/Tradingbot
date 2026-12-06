@@ -54,8 +54,16 @@ class Scheduler:
 
     def _run(self, job):
         try:
-            req = OrderRequest(**json.loads(job["request"]))
-            results = self.get_executor(job["mode"]).execute(req, fire_at=job["fire_at"])
+            d = json.loads(job["request"])
+            kind = d.pop("kind", "order")
+            ex = self.get_executor(job["mode"])
+            if kind == "close":
+                results = [ex.close_position(d["exchange"], d["symbol"], d["side"], d.get("order_type", "market"),
+                                             d.get("price"), fire_at=job["fire_at"])]
+            elif kind == "cancel":
+                results = [ex.cancel_order(d["exchange"], d["symbol"], d["order_id"], fire_at=job["fire_at"])]
+            else:
+                results = ex.execute(OrderRequest(**d), fire_at=job["fire_at"])
             status = "DONE" if results and all(r.ok for r in results) else "DONE_WITH_ERRORS"
             self.db.finish_schedule(job["id"], status, json.dumps([asdict(r) for r in results]))
         except Exception as e:

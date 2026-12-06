@@ -87,3 +87,9 @@ Prices come from public exchange data, polled every 3 s. The Paper LONG/SHORT bu
 ## Telegram alerts
 Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (Setup > Telegram explains how). You get a message when an order is confirmed by the exchange
 (open or close; paper, testnet, live, timed or manual) and, in live/testnet, when an order FAILS or cannot be verified.
+
+## Exchange-style dashboard, timed close and pending orders
+Bottom tabs: Markets, Chart (candles), Trade, Positions, Assets. Every open position has **Market close** and **Close at time / limit**
+(limit close = reduce-only limit order; pending until price is reached; cancellable). Pending entry orders appear under Trade > Orders with
+**Cancel now / Cancel at time**. Timed closes/cancels run in the same scheduler as timed orders and are verified with the exchange
+(cancel shows VERIFIED_CANCELED, or ALREADY_FILLED if it filled first). Charts need `plotly` (in requirements.txt).
