@@ -14,6 +14,7 @@ from market_data import PublicMarketData
 from runtime import Runtime
 from scheduler import Scheduler
 from ui import pages
+from ui.responsive import responsive_css
 from ui.theme import ACCENTS, css
 
 st.set_page_config(page_title="NEXUS TRADER", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
@@ -44,6 +45,7 @@ def get_runtime():
 
 rt, sched = get_runtime()
 st.markdown(css(ACCENTS.get(db.kv_get("ui_accent", "Emerald"), "#10b981")), unsafe_allow_html=True)
+st.markdown(responsive_css(), unsafe_allow_html=True)
 
 # ---------------- access gate (Streamlit apps are public URLs) ----------------
 APP_PASSWORD = get_secret("APP_PASSWORD")
