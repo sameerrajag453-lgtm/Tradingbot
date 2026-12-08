@@ -7,6 +7,7 @@ def css(accent: str = "#10b981") -> str:
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 :root{--bg:#0e1116;--surface:#151a21;--surface2:#1b222b;--line:#242c36;--text:#e6e8eb;--muted:#8b95a1;--green:#10b981;--red:#ef4444;--amber:#f59e0b;--accent:__ACCENT__}
 html,body,[class*="st-"],button,input,select,textarea{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif!important;font-variant-numeric:tabular-nums}
+html body span[data-testid="stIconMaterial"],html body .material-symbols-rounded,html body [class*="material-symbols"]{font-family:"Material Symbols Rounded","Material Symbols Outlined"!important;font-variant-numeric:normal!important}
 .stApp{background:var(--bg)}
 .block-container{padding:2.6rem 1.4rem 4rem;max-width:1280px}
 section[data-testid=stSidebar]{background:#0b0e13;border-right:1px solid var(--line)}
