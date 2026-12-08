@@ -9,6 +9,7 @@ import threading
 import time
 from dataclasses import asdict
 
+from autoclose import AutoCloseService
 from order_executor import OrderRequest
 
 log = logging.getLogger(__name__)
@@ -18,8 +19,9 @@ class Scheduler:
     LEAD = 20.0        # seconds before fire time to start preparing (first price fetch can be slow)
     MAX_LATE = 30.0    # if the app was down and we are this late, skip instead of trading on stale intent
 
-    def __init__(self, db, get_executor):
+    def __init__(self, db, get_executor, notifier=None, active_modes=None):
         self.db, self.get_executor = db, get_executor
+        self.auto = AutoCloseService(db, get_executor, notifier, active_modes)
         self.heartbeat = 0.0
         self._thread: threading.Thread | None = None
 
@@ -37,6 +39,7 @@ class Scheduler:
         while True:
             try:
                 self._tick()
+                self.auto.tick()
             except Exception:
                 log.exception("scheduler tick failed")
             self.heartbeat = time.time()

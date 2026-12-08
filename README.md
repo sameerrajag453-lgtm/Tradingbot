@@ -93,3 +93,45 @@ Bottom tabs: Markets, Chart (candles), Trade, Positions, Assets. Every open posi
 (limit close = reduce-only limit order; pending until price is reached; cancellable). Pending entry orders appear under Trade > Orders with
 **Cancel now / Cancel at time**. Timed closes/cancels run in the same scheduler as timed orders and are verified with the exchange
 (cancel shows VERIFIED_CANCELED, or ALREADY_FILLED if it filled first). Charts need `plotly` (in requirements.txt).
+
+
+---
+# Institutional Pro terminal + Scheduled Auto-Close (v3)
+
+## Pages (sidebar)
+Overview - Live Trading - Paper Trading - Exchanges - Positions - Orders - Trade History - Risk Management - Settings.
+Sidebar also has the **Account mode** (Paper / Testnet / LIVE), timezone and kill-switch status. Paper Trading never talks to real exchanges.
+
+## Scheduled Auto-Close
+Configure it on the trade form (next to TP/SL) or add it later to an open position (Positions page).
+* **Duration** (30s, 5m, 30m, 1h, 2h30m, custom): the countdown starts when the entry order is **confirmed filled**, not when you click.
+  (Limit entries: schedule waits in `WAITING_FILL`; the countdown starts when the fill is detected, within ~5 s.)
+* **Fixed date/time + timezone** (stored as UTC).
+* At the due time the bot re-reads the REAL position, closes the actual remaining quantity with a **reduce-only market order**,
+  verifies on the exchange that the position is gone, records reason `SCHEDULED`, alerts via Telegram.
+* TP/SL/manual/partial: closing a position any other way cancels its schedule; a partial close just reduces what is closed later.
+* Duplicate-proof: one active schedule per position (DB-level), atomic claim `ARMED -> EXECUTING`, so concurrent threads/processes cannot both close.
+* Unknown results (timeout, crash) become `UNVERIFIED` and are **never resubmitted automatically**; the worker reconciles against the real
+  position, and you get a Telegram alert. `Retry now` on the Positions page is a deliberate manual action.
+
+### Database (created automatically on start, nothing to migrate manually)
+New tables `trades`, `auto_closes`, `equity_snapshots`. Existing tables are untouched. SQLite runs in WAL mode so the web and worker processes share it.
+
+## Railway
+1. Service **Variables**: `APP_PASSWORD`, `DB_PATH=/data/bot.db`, exchange keys, optional Telegram + risk variables.
+2. **Volume** mounted at `/data` (without it the database, schedules and history reset on every deploy).
+3. **Procfile** is now `web: python start.py`. `start.py` runs `worker.py` (timed orders + auto-close + reconciliation, restarted if it dies)
+   next to Streamlit on `$PORT`. This is needed because Streamlit only runs `app.py` when someone opens the page: without a worker, a schedule due after
+   a redeploy would wait for the next visitor. **Rollback** (if anything goes wrong): `web: streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true`.
+4. Keep ONE replica of the service (claims are atomic, but one is simplest).
+
+## Tests
+`pytest -q` (45 tests): paper trading, TP/SL, duration + fixed auto-close, manual/partial close, duplicate prevention, restart recovery,
+concurrent execution, unknown-result handling, risk limits, Telegram, and a fake-Streamlit smoke test that runs every page. They do **not** cover
+real exchanges or the visual look.
+
+## Known limitations
+* Real exchange behaviour (live/testnet) has not been tested by the author; run testnet first.
+* **Hedge mode order parameters are not implemented** (positions are identified by exchange + symbol + side, but orders assume one-way mode).
+* Exit price / PnL of positions closed by the exchange itself (TP/SL on the exchange, liquidation) are estimated from the last price.
+* Paper-mode TP/SL and limit fills are evaluated when positions/orders are read, not tick-by-tick.

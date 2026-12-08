@@ -64,6 +64,10 @@ class Settings:
     paper_start_balance: float = 10_000.0
     paper_fee_rate: float = 0.0005
     dedupe_window_s: int = 10
+    max_open_positions: int = 10
+    max_drawdown_pct: float = 20.0
+    per_trade_risk_pct: float = 2.0
+    max_position_notional: float = 10_000.0
 
     @staticmethod
     def load() -> "Settings":
@@ -73,5 +77,9 @@ class Settings:
             max_order_usdt=float(g("MAX_ORDER_USDT", "100")),
             max_daily_loss_usdt=float(g("MAX_DAILY_LOSS_USDT", "50")),
             max_leverage=int(g("MAX_LEVERAGE", "20")),
+            max_open_positions=int(g("MAX_OPEN_POSITIONS", "10")),
+            max_drawdown_pct=float(g("MAX_DRAWDOWN_PCT", "20")),
+            per_trade_risk_pct=float(g("PER_TRADE_RISK_PCT", "2")),
+            max_position_notional=float(g("MAX_POSITION_NOTIONAL", "10000")),
             paper_start_balance=float(g("PAPER_START_BALANCE", "10000")),
         )

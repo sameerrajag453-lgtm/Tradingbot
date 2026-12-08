@@ -25,8 +25,19 @@ class RiskManager:
     def set_kill_switch(self, on: bool):
         self.db.kv_set("kill_switch", "1" if on else "0")
 
+    def peak_equity(self) -> float:
+        return float(self.db.kv_get(f"peak_equity_{self.mode}", "0") or 0)
+
+    def update_peak(self, equity: float):
+        if equity > self.peak_equity():
+            self.db.kv_set(f"peak_equity_{self.mode}", str(equity))
+
+    def drawdown_pct(self, equity: float) -> float:
+        peak = self.peak_equity()
+        return max((peak - equity) / peak * 100, 0.0) if peak > 0 else 0.0
+
     def validate_open(self, *, usdt, leverage, free_balance, unrealized, order_type, price, ref_price,
-                      side, stop_loss=None, take_profit=None):
+                      side, stop_loss=None, take_profit=None, equity=None, account_equity=None, open_positions=None):
         if self.kill_switch_active():
             raise RiskError("Kill switch is ACTIVE - new positions are blocked")
         if usdt <= 0:
@@ -43,6 +54,21 @@ class RiskManager:
         if loss <= -self.lim('max_daily_loss_usdt'):
             raise RiskError(f"Max daily loss reached ({loss:.2f} <= -{self.lim('max_daily_loss_usdt')})")
         px = price if order_type == "limit" else ref_price
+        notional = usdt * leverage
+        if notional > self.lim("max_position_notional"):
+            raise RiskError(f"Position size {notional:,.0f} USDT exceeds max position size {self.lim('max_position_notional'):,.0f}")
+        if open_positions is not None and open_positions >= self.lim("max_open_positions"):
+            raise RiskError(f"Max open positions reached ({open_positions}/{int(self.lim('max_open_positions'))})")
+        if equity:
+            self.update_peak(equity)
+            dd = self.drawdown_pct(equity)
+            if dd >= self.lim("max_drawdown_pct"):
+                raise RiskError(f"Max drawdown reached ({dd:.1f}% >= {self.lim('max_drawdown_pct'):g}%)")
+        if account_equity:
+            risk_amt = notional * abs(px - stop_loss) / px if stop_loss and px else usdt  # no SL: whole margin is at risk
+            cap = account_equity * self.lim("per_trade_risk_pct") / 100
+            if risk_amt > cap:
+                raise RiskError(f"Trade risk {risk_amt:,.2f} USDT exceeds per-trade limit {cap:,.2f} ({self.lim('per_trade_risk_pct'):g}% of account)")
         if stop_loss:
             if (side == "buy" and stop_loss >= px) or (side == "sell" and stop_loss <= px):
                 raise RiskError("Stop loss is on the wrong side of the entry price")

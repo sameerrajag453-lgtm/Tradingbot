@@ -11,6 +11,7 @@ from config import EXCHANGES, Settings
 from database import Database
 from exchange_manager import ExchangeManager
 from exchanges.base import AdapterError, OrderRejected, OrderUnknown
+from autoclose import register, validate_cfg
 from risk_manager import RiskError, RiskManager
 
 OPEN_ACTIONS = ("OPEN_LONG", "OPEN_SHORT")
@@ -29,6 +30,7 @@ class OrderRequest:
     price: float | None = None
     stop_loss: float | None = None
     take_profit: float | None = None
+    auto_close: dict | None = None    # {'method':'duration','seconds':N} | {'method':'fixed','at':epoch_utc}
 
 
 @dataclass
@@ -54,19 +56,31 @@ class OrderExecutor:
 
     # ---------------- public API ----------------
     def execute(self, req: OrderRequest, fire_at: float | None = None) -> list[ExecResult]:
+        pre_rejected: list[ExecResult] = []
         if req.action in OPEN_ACTIONS:
-            jobs = [(self._open_one, ex, req, usdt, fire_at) for ex, usdt in req.amounts.items()]
+            jobs = []
+            try:  # simultaneous orders in one request must not jointly exceed the max-open-positions limit
+                snap = self.mgr.snapshot(ttl=0.5)
+                room = int(self.risk.lim("max_open_positions")) - sum(len(d["positions"]) for d in snap.values())
+            except Exception:
+                room = None
+            for i, (ex, usdt) in enumerate(req.amounts.items()):
+                if room is not None and i >= max(room, 0):
+                    pre_rejected.append(self._fail(ex, req.action, "REJECTED_PRE_TRADE",
+                                                   f"Max open positions reached ({int(self.risk.lim('max_open_positions'))})"))
+                else:
+                    jobs.append((self._open_one, ex, req, usdt, fire_at))
         elif req.action in ("CLOSE_LONG", "CLOSE_SHORT"):
             side = "long" if req.action == "CLOSE_LONG" else "short"
             jobs = [(self._close_wrapper, ex, req.symbol, side, fire_at, req.order_type, req.price) for ex in req.exchanges]
         else:
             raise ValueError(f"Unknown action {req.action}")
         if not jobs:
-            return []
+            return pre_rejected
         # Threads are submitted back-to-back but are NOT synchronous; see ExecResult.submitted_at
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
             futs = [pool.submit(fn, *args) for fn, *args in jobs]
-            results = [f.result() for f in futs]
+            results = [f.result() for f in futs] + pre_rejected
         for r in results:
             self._notify(r, req.symbol, req.leverage)
         return results
@@ -132,8 +146,8 @@ class OrderExecutor:
             time.sleep(d / 2 if d > 0.01 else 0.001)
 
     def close_position(self, exchange: str, symbol: str, side: str, order_type: str = "market",
-                       price: float | None = None, fire_at: float | None = None) -> ExecResult:
-        res = self._close_wrapper(exchange, symbol, side, fire_at, order_type, price)
+                       price: float | None = None, fire_at: float | None = None, reason: str = "MANUAL") -> ExecResult:
+        res = self._close_wrapper(exchange, symbol, side, fire_at, order_type, price, reason)
         self._notify(res, symbol)
         return res
 
@@ -195,9 +209,16 @@ class OrderExecutor:
             ref = ad.fetch_ticker(req.symbol)["last"]
             bal = ad.fetch_balance()
             upnl = sum(p["upnl"] for p in ad.fetch_positions())
+            cfg_err = validate_cfg(req.auto_close)
+            if cfg_err:
+                raise RiskError(cfg_err)
+            snap = self.mgr.snapshot(ttl=0.5)
+            equity = sum(d["balance"]["total"] for d in snap.values() if d["balance"])
+            open_n = sum(len(d["positions"]) for d in snap.values())
             self.risk.validate_open(usdt=usdt, leverage=req.leverage, free_balance=bal["free"], unrealized=upnl,
                                     order_type=req.order_type, price=req.price, ref_price=ref, side=side,
-                                    stop_loss=req.stop_loss, take_profit=req.take_profit)
+                                    stop_loss=req.stop_loss, take_profit=req.take_profit, equity=equity,
+                                    account_equity=bal["total"], open_positions=open_n)
             sizing_px = req.price if req.order_type == "limit" else ref
             amount = ad.compute_amount(req.symbol, usdt, req.leverage, sizing_px)
         except (RiskError, AdapterError) as e:
@@ -230,9 +251,66 @@ class OrderExecutor:
             msg += self._protect(ad, req, filled, "sell" if side == "buy" else "buy")
         elif (req.stop_loss or req.take_profit) and filled == 0:
             msg += " | SL/TP NOT placed (no fill yet) - set them after the order fills"
+        if status in ("VERIFIED_FILLED", "VERIFIED_OPEN", "PARTIAL"):
+            msg += self._register_trade(req, ex, side, usdt, filled, avg or ref, o or order or {}, client_id)
+            self.mgr._cache.clear()
         self.db.update_order(row, status=status, verified=int(status in SUCCESS or status == "PARTIAL"),
                              exchange_order_id=(o or order or {}).get("id"), filled=filled, avg_price=avg, message=msg)
         return ExecResult(ex, action, status, msg, (o or order or {}).get("id"), filled, avg, submitted)
+
+    @staticmethod
+    def _fee(o) -> float:
+        try:
+            f = (o.get("fee") or {}).get("cost") or (o.get("info") or {}).get("fee") or 0
+            return abs(float(f))
+        except Exception:
+            return 0.0
+
+    def _register_trade(self, req, ex, side, usdt, filled, price, o, client_id) -> str:
+        """Record the trade (history, TP/SL) and arm the auto-close from the REAL fill time."""
+        pos_side = "long" if side == "buy" else "short"
+        now = time.time()
+        if filled > 0:
+            tid = self.db.add_or_merge_trade(mode=self.mgr.mode, exchange=ex, symbol=req.symbol, side=pos_side, qty=filled, price=price,
+                                             fees=self._fee(o), tp=req.take_profit, sl=req.stop_loss, leverage=req.leverage,
+                                             margin=usdt, open_order_id=o.get("id"), open_client_id=client_id)
+        else:
+            tid = self.db.add_trade(mode=self.mgr.mode, exchange=ex, symbol=req.symbol, side=pos_side, qty=0, entry_price=price,
+                                    tp=req.take_profit, sl=req.stop_loss, leverage=req.leverage, margin=usdt,
+                                    open_order_id=o.get("id"), open_client_id=client_id, status="PENDING_FILL")
+        if not req.auto_close:
+            return ""
+        ts = o.get("lastTradeTimestamp") or o.get("timestamp")
+        fill_ts = ts / 1000 if ts and abs(ts / 1000 - now) < 30 else now
+        sid, m = register(self.db, mode=self.mgr.mode, exchange=ex, symbol=req.symbol, side=pos_side, cfg=req.auto_close,
+                          trade_id=tid, filled=filled > 0, fill_ts=fill_ts)
+        return f" | {m}" + (f" #{sid}" if sid else "")
+
+    def _finalize_close(self, ex, symbol, side, status, filled, avg, realized, fee, reason):
+        t = self.db.open_trade(self.mgr.mode, ex, symbol, side)
+        if not t or not filled:
+            return
+        if status == "VERIFIED_FILLED":  # whole position closed
+            if self.db.close_trade(t["id"], exit_price=avg, realized=(t["realized_pnl"] or 0) + realized,
+                                   fees=(t["fees"] or 0) + fee, reason=reason):
+                self.db.cancel_auto_closes_for(self.mgr.mode, ex, symbol, side, f"Position closed ({reason})")
+                try:
+                    self._cleanup_protective(self.mgr.get_ready_adapter(ex), symbol)
+                except Exception:
+                    pass
+        else:  # partial close: keep the trade open with the remaining quantity
+            self.db.update_trade(t["id"], qty=max(t["qty"] - filled, 0), realized_pnl=(t["realized_pnl"] or 0) + realized,
+                                 fees=(t["fees"] or 0) + fee, closing_since=None)
+
+    @staticmethod
+    def _cleanup_protective(ad, symbol):
+        """After a full close, cancel leftover reduce-only TP/SL orders so they cannot linger."""
+        try:
+            for o in ad.fetch_open_orders([symbol]):
+                if o["symbol"] == symbol and o["reduce_only"] and o["trigger"]:
+                    ad.cancel_order(o["id"], symbol)
+        except Exception:
+            pass
 
     def _protect(self, ad, req, filled, close_side) -> str:
         notes = []
@@ -248,7 +326,7 @@ class OrderExecutor:
         return " | " + ", ".join(notes)
 
     def _close_wrapper(self, ex: str, symbol: str, side: str, fire_at: float | None = None,
-                       order_type: str = "market", price: float | None = None) -> ExecResult:
+                       order_type: str = "market", price: float | None = None, reason: str = "MANUAL") -> ExecResult:
         action = "CLOSE_LONG" if side == "long" else "CLOSE_SHORT"
         if order_type == "limit" and not (price and price > 0):
             return self._fail(ex, action, "REJECTED_PRE_TRADE", "Limit close needs a positive price")
@@ -265,6 +343,9 @@ class OrderExecutor:
         client_id = "bot" + uuid.uuid4().hex[:20]
         row = self.db.record_order(mode=self.mgr.mode, exchange=ex, symbol=symbol, action=action, side=order_side,
                                    order_type=order_type, price=price, amount=pos["contracts"], client_id=client_id, status="SUBMITTING")
+        t0 = self.db.open_trade(self.mgr.mode, ex, symbol, side)
+        if t0:
+            self.db.update_trade(t0["id"], closing_since=time.time())
         self._wait_until(fire_at)
         submitted = time.time()
         out, err = self._submit(ad, ex, action, symbol, order_side, pos["contracts"], order_type, price, True,
@@ -280,5 +361,7 @@ class OrderExecutor:
         self.db.update_order(row, status=status, verified=int(status in SUCCESS or status == "PARTIAL"),
                              exchange_order_id=(o or order or {}).get("id"), filled=filled,
                              avg_price=(o or {}).get("average"), realized_pnl=realized, message=msg)
+        if status in ("VERIFIED_FILLED", "PARTIAL") and filled:
+            self._finalize_close(ex, symbol, side, status, filled, (o or {}).get("average"), realized, self._fee(o or {}), reason)
         self.mgr._cache.clear()
         return ExecResult(ex, action, status, msg, (o or order or {}).get("id"), filled, (o or {}).get("average"), submitted)

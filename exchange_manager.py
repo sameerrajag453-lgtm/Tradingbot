@@ -30,7 +30,9 @@ class ExchangeManager:
 
     # ---- connection ----
     def _set(self, ex, state, msg=""):
-        self.status[ex] = {"state": state, "message": msg, "checked": time.time()}
+        prev = self.status.get(ex, {})
+        ok = state in ("PAPER", "TESTNET_CONNECTED", "LIVE_CONNECTED")
+        self.status[ex] = {"state": state, "message": msg, "checked": time.time(), "last_ok": time.time() if ok else prev.get("last_ok")}
 
     def connect(self, ex: str):
         meta = EXCHANGES[ex]
@@ -93,6 +95,8 @@ class ExchangeManager:
                     ords, oerr = ad.fetch_open_orders(), None
                 except Exception as e:  # pending-order listing failing must not mark the exchange as down
                     ords, oerr = [], str(e)
+                if self.status.get(ex):
+                    self.status[ex]["last_ok"] = time.time()
                 return ex, {"balance": bal, "positions": pos, "orders": ords, "orders_error": oerr, "error": None}
             except Exception as e:
                 self._set(ex, "ERROR", f"Disconnected/failed: {e}")  # visible, and Reconnect button recovers it

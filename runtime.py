@@ -28,6 +28,9 @@ class Runtime:
                 self._mgrs[mode] = m
             return self._mgrs[mode]
 
+    def active_modes(self) -> list[str]:
+        return list(self._mgrs)
+
     def executor(self, mode: str) -> OrderExecutor:
         return OrderExecutor(self.manager(mode), RiskManager(self.settings, self.db, mode), self.db, self.settings, self.notifier)
 
