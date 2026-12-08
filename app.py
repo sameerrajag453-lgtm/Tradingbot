@@ -16,7 +16,7 @@ from scheduler import Scheduler
 from ui import pages
 from ui.theme import ACCENTS, css
 
-st.set_page_config(page_title="Futures Bot", page_icon="📈", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="NEXUS TRADER", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 settings = Settings.load()
 
 
@@ -48,7 +48,7 @@ st.markdown(css(ACCENTS.get(db.kv_get("ui_accent", "Emerald"), "#10b981")), unsa
 # ---------------- access gate (Streamlit apps are public URLs) ----------------
 APP_PASSWORD = get_secret("APP_PASSWORD")
 if APP_PASSWORD and not st.session_state.get("authed"):
-    st.title("🔒 Futures Bot")
+    st.title("NEXUS TRADER")
     pw = st.text_input("App password", type="password")
     if pw and hmac.compare_digest(pw, APP_PASSWORD):
         st.session_state.authed = True
@@ -59,7 +59,8 @@ if APP_PASSWORD and not st.session_state.get("authed"):
 PAGES = {"Overview": "📊 Overview", "Live Trading": "⚡ Live Trading", "Paper Trading": "🧪 Paper Trading", "Exchanges": "🔌 Exchanges",
          "Positions": "📈 Positions", "Orders": "🧾 Orders", "Trade History": "🕘 Trade History", "Risk Management": "🛡 Risk Management",
          "Settings": "⚙️ Settings"}
-st.sidebar.markdown("### Futures Bot")
+st.sidebar.markdown("### ◈ NEXUS TRADER")
+st.sidebar.caption("MULTI-EXCHANGE FUTURES TERMINAL")
 page = st.sidebar.radio("Navigation", list(PAGES), format_func=PAGES.get, key="page", label_visibility="collapsed")
 st.sidebar.divider()
 default_view = db.kv_get("default_view", "paper")
