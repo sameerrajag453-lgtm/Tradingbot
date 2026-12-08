@@ -176,10 +176,10 @@ def overview(ctx):
           ("Open orders", str(len(orders))), ("Margin usage", f"{(used / tot * 100 if tot else 0):.1f}%", f"{money(used)} in use")])
     a, b = st.columns(2)
     with a:
-        st.markdown('<div class="card"><h4>Portfolio performance</h4></div>', unsafe_allow_html=True)
+        st.markdown("##### Portfolio performance")
         equity_chart(ctx, mode, tot)
     with b:
-        st.markdown('<div class="card"><h4>Daily PnL</h4></div>', unsafe_allow_html=True)
+        st.markdown("##### Daily PnL")
         daily_pnl_chart(ctx, mode)
     st.markdown("#### Exchange connections")
     colors = {"PAPER": "#34d399", "LIVE_CONNECTED": "#34d399", "TESTNET_CONNECTED": "#fbbf24", "NOT_CONFIGURED": "#64748b", "ERROR": "#ef4444"}
@@ -195,7 +195,7 @@ def overview(ctx):
         else:
             st.caption("No open positions.")
         st.markdown("#### Risk overview")
-        loss = max(-(ctx.db.realized_today(mode) + min(upnl, 0)), 0)
+        loss = max(-(ctx.db.realized_today(mode) + min(upnl, 0)), 0) + 0.0  # avoids "-0.00"
         lim = risk.lim("max_daily_loss_usdt")
         st.progress(min(loss / lim, 1.0), text=f"Daily loss {loss:,.2f} / {lim:,.0f} USDT")
         dd = risk.drawdown_pct(tot)
