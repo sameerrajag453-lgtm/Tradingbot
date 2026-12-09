@@ -92,9 +92,10 @@ def schedule_job(ctx, mode, fire_ts, payload, summary):
     st.success(f"Scheduled #{sid} ({mode}): {summary} at {datetime.fromtimestamp(fire_ts, ctx.TZ):%Y-%m-%d %H:%M:%S} {ctx.tzname}")
 
 
-def autoclose_widget(ctx, key, existing=False):
+def autoclose_widget(ctx, key, existing=False, allow_off=True):
     """Scheduled Auto-Close configuration. Returns (cfg | None, label, valid)."""
-    method = st.segmented_control("Scheduled Auto-Close", ["Off", "Duration", "Fixed time"], default="Off", key=f"{key}_acm") or "Off"
+    opts = ["Off", "Duration", "Fixed time"] if allow_off else ["Duration", "Fixed time"]
+    method = st.segmented_control("Scheduled Auto-Close", opts, default=opts[0], key=f"{key}_acm", label_visibility="visible" if allow_off else "collapsed") or opts[0]
     if method == "Off":
         return None, "Off", True
     if method == "Duration":
@@ -142,7 +143,7 @@ def equity_chart(ctx, mode, mgr_total=None, height=300):
     fig.update_layout(height=height, margin=dict(l=0, r=0, t=6, b=0), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                       xaxis=dict(gridcolor="#1b222b"), yaxis=dict(gridcolor="#1b222b", range=[min(ys) * 0.995, max(ys) * 1.005]),
                       font=dict(color="#8b95a1"), showlegend=False)
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
 
 
 def daily_pnl_chart(ctx, mode):
@@ -159,13 +160,12 @@ def daily_pnl_chart(ctx, mode):
     fig = go.Figure(go.Bar(x=ds, y=[by[d] for d in ds], marker_color=["#10b981" if by[d] >= 0 else "#ef4444" for d in ds]))
     fig.update_layout(height=300, margin=dict(l=0, r=0, t=6, b=0), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                       xaxis=dict(gridcolor="#1b222b"), yaxis=dict(gridcolor="#1b222b"), font=dict(color="#8b95a1"), showlegend=False)
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
 
 
 # ------------------------------------------------------------------ OVERVIEW
 def overview(ctx):
     header(ctx, "Overview")
-    st.caption("MULTI-EXCHANGE FUTURES TERMINAL  ·  Live account metrics from your selected mode")
     mode, mgr, ex, pm, risk = account(ctx, "view")
     snap, tot, free, used, upnl, pos = totals(mgr)
     orders = pm.open_orders()
@@ -177,10 +177,10 @@ def overview(ctx):
           ("Open orders", str(len(orders))), ("Margin usage", f"{(used / tot * 100 if tot else 0):.1f}%", f"{money(used)} in use")])
     a, b = st.columns(2)
     with a:
-        st.markdown('<div class="card"><h4>Portfolio performance</h4></div>', unsafe_allow_html=True)
-        equity_chart(ctx, mode, tot, height=250)
+        st.markdown("##### Portfolio performance")
+        equity_chart(ctx, mode, tot)
     with b:
-        st.markdown('<div class="card"><h4>Daily PnL</h4></div>', unsafe_allow_html=True)
+        st.markdown("##### Daily PnL")
         daily_pnl_chart(ctx, mode)
     st.markdown("#### Exchange connections")
     colors = {"PAPER": "#34d399", "LIVE_CONNECTED": "#34d399", "TESTNET_CONNECTED": "#fbbf24", "NOT_CONFIGURED": "#64748b", "ERROR": "#ef4444"}
@@ -192,11 +192,11 @@ def overview(ctx):
         st.markdown("#### Open positions")
         if pos:
             st.dataframe(pd.DataFrame([{"Exchange": name(p["exchange"]), "Symbol": p["symbol"], "Side": p["side"].upper(), "Entry": p["entry"],
-                                        "Mark": p["mark"], "uPnL": round(p["upnl"], 2)} for p in pos]), use_container_width=True, hide_index=True)
+                                        "Mark": p["mark"], "uPnL": round(p["upnl"], 2)} for p in pos]), width="stretch", hide_index=True)
         else:
             st.caption("No open positions.")
         st.markdown("#### Risk overview")
-        loss = max(-(ctx.db.realized_today(mode) + min(upnl, 0)), 0)
+        loss = max(-(ctx.db.realized_today(mode) + min(upnl, 0)), 0) + 0.0  # avoids "-0.00"
         lim = risk.lim("max_daily_loss_usdt")
         st.progress(min(loss / lim, 1.0), text=f"Daily loss {loss:,.2f} / {lim:,.0f} USDT")
         dd = risk.drawdown_pct(tot)
@@ -210,7 +210,7 @@ def overview(ctx):
         if rec:
             st.dataframe(pd.DataFrame([{"Exchange": name(t["exchange"]), "Symbol": t["symbol"], "Side": t["side"].upper(), "Status": t["status"],
                                         "PnL": round(t["realized_pnl"] or 0, 2), "Reason": t["close_reason"] or "-"} for t in rec]),
-                         use_container_width=True, hide_index=True)
+                         width="stretch", hide_index=True)
         else:
             st.caption("No trades yet.")
 
@@ -298,7 +298,7 @@ def trade_page(ctx, which):
     confirmed = st.checkbox("I have reviewed this order and confirm it", key=p + "confirm") if need_confirm else True
     action = ("OPEN_" if act == "Open" else "CLOSE_") + side
     label = ("Schedule " if when != "Now" else "") + f"{act.upper()} {side}"
-    if st.button(label, key=f"cta_{side.lower()}", use_container_width=True, disabled=not (confirmed and ac_ok)):
+    if st.button(label, key=f"cta_{side.lower()}", width="stretch", disabled=not (confirmed and ac_ok)):
         if not sel:
             st.warning("Choose at least one exchange.")
         elif when != "Now" and not fire_ts:
@@ -323,7 +323,7 @@ def trade_page(ctx, which):
         st.dataframe(pd.DataFrame([{"Time": datetime.fromtimestamp(o["ts"], ctx.TZ).strftime("%m-%d %H:%M:%S"), "Exchange": o["exchange"],
                                     "Symbol": o["symbol"], "Action": o["action"], "Type": o["order_type"], "Status": o["status"],
                                     "Filled": o["filled"], "Avg": o["avg_price"], "Message": o["message"]} for o in hist[:100]]) if hist else pd.DataFrame(),
-                     use_container_width=True, hide_index=True)
+                     width="stretch", hide_index=True)
         st.markdown("#### Paper performance")
         equity_chart(ctx, "paper", totals(mgr)[1])
         with st.expander("Reset paper account"):
@@ -365,7 +365,7 @@ def positions_section(ctx, acct, kp="po"):
     if not rows:
         st.info("No open positions.")
         return
-    st.dataframe(pd.DataFrame([{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame([{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]), width="stretch", hide_index=True)
     for r in rows:
         p, a = r["_p"], r["_a"]
         k = f"{kp}_{p['exchange']}_{p['symbol']}_{p['side']}".replace("/", "").replace(":", "")
@@ -373,20 +373,20 @@ def positions_section(ctx, acct, kp="po"):
             if st.session_state.get("confirm") == k:
                 st.markdown('<div class="warn">Close this position at market? A reduce-only order is sent and verified with the exchange.</div>', unsafe_allow_html=True)
                 c1, c2 = st.columns(2)
-                if c1.button("Confirm close", key=f"y_{k}", use_container_width=True):
+                if c1.button("Confirm close", key=f"y_{k}", width="stretch"):
                     st.session_state["pos_results"] = [ex.close_position(p["exchange"], p["symbol"], p["side"])]
                     st.session_state.pop("confirm")
                     mgr._cache.clear()
                     st.rerun()
-                if c2.button("Cancel", key=f"n_{k}", use_container_width=True):
+                if c2.button("Cancel", key=f"n_{k}", width="stretch"):
                     st.session_state.pop("confirm")
                     st.rerun()
             else:
                 c1, c2 = st.columns(2)
-                if c1.button("Close position", key=f"c_{k}", use_container_width=True):
+                if c1.button("Close position", key=f"c_{k}", width="stretch"):
                     st.session_state["confirm"] = k
                     st.rerun()
-                if a and a["status"] in ("ARMED", "WAITING_FILL") and c2.button("Cancel scheduled close", key=f"x_{k}", use_container_width=True):
+                if a and a["status"] in ("ARMED", "WAITING_FILL") and c2.button("Cancel scheduled close", key=f"x_{k}", width="stretch"):
                     ctx.db.cancel_auto_close(a["id"])
                     st.rerun()
             st.markdown("**Close with a limit order, or at a set time**")
@@ -397,7 +397,7 @@ def positions_section(ctx, acct, kp="po"):
                 cp = st.number_input("Close price", value=round(m0 * (1.003 if p["side"] == "long" else 0.997), 6), format="%.6f", key=f"cp_{k}")
             wh = st.segmented_control("When", ["Now", "At time"], default="Now", key=f"wh_{k}", label_visibility="collapsed") or "Now"
             tstr = st.text_input("Time HH:MM:SS", value=(datetime.now(ctx.TZ) + timedelta(minutes=2)).strftime("%H:%M:%S"), key=f"tm_{k}") if wh == "At time" else None
-            if st.button("Confirm" if wh == "Now" else "Schedule", key=f"go_{k}", use_container_width=True):
+            if st.button("Confirm" if wh == "Now" else "Schedule", key=f"go_{k}", width="stretch"):
                 if wh == "Now":
                     st.session_state["pos_results"] = [ex.close_position(p["exchange"], p["symbol"], p["side"], ot.lower(), cp)]
                     mgr._cache.clear()
@@ -413,7 +413,7 @@ def positions_section(ctx, acct, kp="po"):
             if not a:
                 st.markdown("**Add a Scheduled Auto-Close to this position**")
                 cfg, label, ok = autoclose_widget(ctx, f"ex_{k}", existing=True)
-                if cfg and ok and st.button("Create schedule", key=f"ac_{k}", use_container_width=True):
+                if cfg and ok and st.button("Create schedule", key=f"ac_{k}", width="stretch"):
                     t = ctx.db.open_trade(mode, p["exchange"], p["symbol"], p["side"])
                     if not t:
                         tid = ctx.db.add_trade(mode=mode, exchange=p["exchange"], symbol=p["symbol"], side=p["side"], qty=p["contracts"],
@@ -425,14 +425,14 @@ def positions_section(ctx, acct, kp="po"):
     if st.session_state.get("confirm_all"):
         st.markdown('<div class="warn">Close ALL open positions at market?</div>', unsafe_allow_html=True)
         c1, c2 = st.columns(2)
-        if c1.button("Yes, close all", key=kp + "_yall", use_container_width=True):
+        if c1.button("Yes, close all", key=kp + "_yall", width="stretch"):
             st.session_state["pos_results"] = pm.close_all(ex)
             st.session_state.pop("confirm_all")
             st.rerun()
-        if c2.button("Cancel", key=kp + "_nall", use_container_width=True):
+        if c2.button("Cancel", key=kp + "_nall", width="stretch"):
             st.session_state.pop("confirm_all")
             st.rerun()
-    elif st.button("Close ALL positions", key=kp + "_all", use_container_width=True):
+    elif st.button("Close ALL positions", key=kp + "_all", width="stretch"):
         st.session_state["confirm_all"] = True
         st.rerun()
 
@@ -480,10 +480,10 @@ def orders_page(ctx):
             st.markdown(f'<div class="card"><b>{o["symbol"]} {str(o["side"]).upper()} @ {o["price"] or "-"}</b> - PENDING<br>'
                         f'<span class="mut">{name(o["exchange"])} · {tag} · amount {o["amount"]} · filled {o["filled"]}</span></div>', unsafe_allow_html=True)
             c1, c2 = st.columns(2)
-            if c1.button("Cancel now", key=f"cn_{k}", use_container_width=True):
+            if c1.button("Cancel now", key=f"cn_{k}", width="stretch"):
                 st.session_state["ord_results"] = [ex.cancel_order(o["exchange"], o["symbol"], o["id"])]
                 st.rerun()
-            with c2.popover("Cancel at time", use_container_width=True):
+            with c2.popover("Cancel at time", width="stretch"):
                 ts = st.text_input("Time HH:MM:SS", value=(datetime.now(ctx.TZ) + timedelta(minutes=2)).strftime("%H:%M:%S"), key=f"ct_{k}")
                 if st.button("Schedule cancel", key=f"cs_{k}"):
                     try:
@@ -508,7 +508,7 @@ def orders_page(ctx):
     st.dataframe(pd.DataFrame([{"Time": datetime.fromtimestamp(o["ts"], ctx.TZ).strftime("%Y-%m-%d %H:%M:%S"), "Exchange": name(o["exchange"]),
                                 "Symbol": o["symbol"], "Action": o["action"], "Type": o["order_type"], "Qty": o["amount"], "Price": o["price"],
                                 "Execution status": o["status"], "Filled": o["filled"], "Avg": o["avg_price"], "Details": o["message"]} for o in rows]),
-                 use_container_width=True, hide_index=True)
+                 width="stretch", hide_index=True)
 
 
 # ------------------------------------------------------------------ TRADE HISTORY
@@ -541,7 +541,7 @@ def history_page(ctx):
                         "Opened": datetime.fromtimestamp(t["opened_at"], tz).strftime("%Y-%m-%d %H:%M:%S") if t["opened_at"] else "-",
                         "Closed": datetime.fromtimestamp(t["closed_at"], tz).strftime("%Y-%m-%d %H:%M:%S") if t["closed_at"] else "-",
                         "Closing reason": t["close_reason"] or "-", "Status": t["status"], "Note": t["note"] or ""} for t in rows])
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    st.dataframe(df, width="stretch", hide_index=True)
     st.download_button("Download CSV", df.to_csv(index=False), "trade_history.csv", "text/csv")
     st.caption("Exit price and PnL are estimates when a position was closed by the exchange (TP/SL on the exchange); bot-initiated closes use the confirmed fill.")
 
@@ -565,7 +565,7 @@ def risk_page(ctx):
         f = st.number_input("Maximum drawdown (%)", min_value=1.0, max_value=100.0, value=float(risk.lim("max_drawdown_pct")))
         g = st.number_input("Per-trade risk (% of account)", min_value=0.1, max_value=100.0, value=float(risk.lim("per_trade_risk_pct")))
         st.caption("Per-trade risk = distance to stop loss x size (or the whole margin when no stop loss is set).")
-    if st.button("Save risk limits", use_container_width=True):
+    if st.button("Save risk limits", width="stretch"):
         for k, v in dict(max_daily_loss_usdt=a, max_position_notional=b, max_order_usdt=c, max_open_positions=d, max_leverage=e,
                          max_drawdown_pct=f, per_trade_risk_pct=g).items():
             ctx.db.kv_set("limit_" + k, str(v))
@@ -586,12 +586,12 @@ def risk_page(ctx):
     show_results(st.session_state.get("risk_results"))
     c1, c2 = st.columns(2)
     sure = st.checkbox("I understand these actions affect my account", key="rk_sure")
-    if c1.button("Cancel all pending ENTRY orders", disabled=not sure, use_container_width=True):
+    if c1.button("Cancel all pending ENTRY orders", disabled=not sure, width="stretch"):
         st.session_state["risk_results"] = [ex.cancel_order(o["exchange"], o["symbol"], o["id"]) for o in pm.open_orders(force=True)
                                             if not o["reduce_only"] and not o["trigger"]]
         st.rerun()
     with c2.container(key="dangerzone"):
-        if st.button("Close ALL positions at market", disabled=not sure, use_container_width=True):
+        if st.button("Close ALL positions at market", disabled=not sure, width="stretch"):
             st.session_state["risk_results"] = pm.close_all(ex)
             st.rerun()
 
@@ -644,7 +644,7 @@ def settings_page(ctx):
             rows.append({"Exchange": name(e), "API key": "✅ set" if get_secret(f"{pre}_API_KEY") else "❌", "Secret": "✅ set" if get_secret(f"{pre}_API_SECRET") else "❌",
                          "Passphrase": ("✅ set" if get_secret(f"{pre}_API_PASSPHRASE") else "❌") if pp else "n/a",
                          "Testnet keys": "✅" if has_credentials(e, True) else "-", "Variable prefix": pre})
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         cand = [e for e in ids if has_credentials(e)]
         pick = st.selectbox("Test live API keys", cand or ["(no keys set)"], format_func=lambda e: name(e) if e in EXCHANGES else e)
         if pick in EXCHANGES and st.button("Test authenticated connection"):
