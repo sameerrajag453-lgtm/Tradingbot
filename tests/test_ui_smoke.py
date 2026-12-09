@@ -71,6 +71,15 @@ class Fake:
     def checkbox(self, label, value=False, **k):
         return value
 
+    def toggle(self, label, value=False, **k):
+        return value
+
+    def pills(self, label, options, selection_mode="single", default=None, key=None, **k):
+        return self._key(key, default or [])
+
+    def empty(self):
+        return self
+
     def button(self, *a, **k):
         return False
 
@@ -112,6 +121,9 @@ class FakeMD:
     def orderbook(self, *a, **k):
         return None
 
+    def ticker(self, ex, sym):
+        return {"last": PRICES[SYM], "pct": 1.84}
+
 
 def _stub_plotly():
     try:
@@ -143,8 +155,8 @@ def fake_streamlit(ss=None):
     mod.__dict__.update({n: getattr(fk, n) for n in dir(Fake) if not n.startswith("__")})
     mod.__getattr__ = lambda name: getattr(fk, name)
     mod.session_state, mod.sidebar = fk.session_state, fk
-    old = {k: sys.modules.get(k) for k in ("streamlit", "ui.pages", "ui")}
-    for k in ("ui.pages", "ui"):
+    old = {k: sys.modules.get(k) for k in ("streamlit", "ui.pages", "ui.dashboard", "ui.nav", "ui")}
+    for k in ("ui.pages", "ui.dashboard", "ui.nav", "ui"):
         sys.modules.pop(k, None)
     sys.modules["streamlit"] = mod
     try:
@@ -180,7 +192,8 @@ def test_every_page_renders(tmp_path):
     ctx = build_ctx(tmp_path)
     with fake_streamlit():
         from ui import pages
-        for fn in (pages.overview, lambda c: pages.trade_page(c, "paper"), lambda c: pages.trade_page(c, "live"), pages.exchanges_page,
+        from ui.dashboard import dashboard
+        for fn in (dashboard, pages.overview, lambda c: pages.trade_page(c, "paper"), lambda c: pages.trade_page(c, "live"), pages.exchanges_page,
                    pages.positions_page, pages.orders_page, pages.history_page, pages.risk_page, pages.settings_page):
             fn(ctx)
         ctx.mode = "testnet"
@@ -192,7 +205,7 @@ def test_app_script_runs_for_each_page(tmp_path):
     os.environ["DB_PATH"] = str(tmp_path / "ui.db")
     os.environ["EXTERNAL_WORKER"] = "1"
     try:
-        for page in ("Overview", "Live Trading", "Paper Trading", "Exchanges", "Positions", "Orders", "Trade History", "Risk Management", "Settings"):
+        for page in ("Dashboard", "Overview", "Live Trading", "Paper Trading", "Exchanges", "Positions", "Orders", "Trade History", "Risk Management", "Settings"):
             ss = SS(page=page)
             with fake_streamlit(ss):
                 for k in ("app",):

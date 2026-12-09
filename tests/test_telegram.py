@@ -42,7 +42,7 @@ def test_toggle_off_and_live_problem_warning(tmp_path):
 
 def test_disabled_without_config(tmp_path, monkeypatch):
     for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
-        monkeypatch.delenv(k, raising=False)
+        monkeypatch.delenv(k)
     assert TelegramNotifier(None).enabled is False
     ok, msg = TelegramNotifier(None).send("x")
     assert ok is False and "not configured" in msg
