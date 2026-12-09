@@ -89,3 +89,18 @@ class PublicMarketData:
             except Exception:
                 continue
         return None
+
+    def ticker(self, exchange_id: str, symbol: str):
+        key = ("t", exchange_id, symbol)
+        hit = self._cache.get(key)
+        if hit and time.time() - hit[0] < self.cache_s:
+            return hit[1]
+        for ex in [exchange_id] + [e for e in _FALLBACK_CHAIN if e != exchange_id]:
+            try:
+                t = self._client(ex).fetch_ticker(symbol)
+                out = {"last": float(t.get("last") or t["close"]), "pct": t.get("percentage")}
+                self._cache[key] = (time.time(), out)
+                return out
+            except Exception:
+                continue
+        return None
